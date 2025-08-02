@@ -1,0 +1,740 @@
+const express = require('express');
+const { validationResult } = require('express-validator');
+const { Expense, ExpenseSplit, Group, User, GroupMember, sequelize } = require('./database');
+const auth = require('./middlewareauth');
+const validationRules = require('./middlewarevalidation');
+const { errorResponse, successResponse, updateGroupBalances } = require('./utilshelpers');
+const { Op } = require('sequelize');
+
+const router = express.Router();
+
+// @route   POST /api/expenses
+// @desc    Create a new expense
+// @access  Private
+router.post('/', auth, validationRules.createExpense, async (req, res) => {
+    const transaction = await sequelize.transaction();
+    
+    try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+            return errorResponse(res, 400, 'Validation failed', errors.array());
+        }
+
+        const { 
+            description, 
+            amount, 
+            groupId, 
+            splitBetween, 
+            category, 
+            date, 
+            notes, 
+            receipt,
+            splitMethod = 'equal',
+            customSplits = []
+        } = req.body;
+
+        // Verify group exists and user is a member
+        const group = await Group.findByPk(groupId, {
+            include: [{
+                association: 'members',
+                where: { id: req.user.id },
+                required: true
+            }]
+        });
+
+        if (!group) {
+            return errorResponse(res, 404, 'Group not found or you are not a member');
+        }
+
+        // Verify all split members are in the group
+        const groupMemberIds = await GroupMember.findAll({
+            where: { groupId },
+            attributes: ['userId']
+        }).then(members => members.map(m => m.userId));
+
+        const invalidMembers = splitBetween.filter(userId => !groupMemberIds.includes(userId));
+        if (invalidMembers.length > 0) {
+            return errorResponse(res, 400, 'Some selected members are not in this group');
+        }
+
+        // Create expense
+        const expense = await Expense.create({
+            description,
+            amount: parseFloat(amount),
+            groupId,
+            paidBy: req.user.id,
+            category: category || 'other',
+            date: date || new Date(),
+            notes,
+            receipt,
+            splitMethod
+        }, { transaction });
+
+        // Calculate split amounts
+        let splits = [];
+        
+        if (splitMethod === 'equal') {
+            const splitAmount = parseFloat((amount / splitBetween.length).toFixed(2));
+            let totalAssigned = 0;
+            
+            splits = splitBetween.map((userId, index) => {
+                // Handle rounding for the last person
+                const isLast = index === splitBetween.length - 1;
+                const assignedAmount = isLast ? 
+                    parseFloat((amount - totalAssigned).toFixed(2)) : 
+                    splitAmount;
+                
+                totalAssigned += assignedAmount;
+                
+                return {
+                    expenseId: expense.id,
+                    userId,
+                    amount: assignedAmount
+                };
+            });
+        } else if (splitMethod === 'exact' && customSplits.length > 0) {
+            // Validate custom splits sum to total amount
+            const totalCustom = customSplits.reduce((sum, split) => sum + parseFloat(split.amount), 0);
+            if (Math.abs(totalCustom - amount) > 0.01) {
+                await transaction.rollback();
+                return errorResponse(res, 400, 'Custom split amounts must sum to total expense amount');
+            }
+            
+            splits = customSplits.map(split => ({
+                expenseId: expense.id,
+                userId: split.userId,
+                amount: parseFloat(split.amount)
+            }));
+        } else if (splitMethod === 'percentage' && customSplits.length > 0) {
+            // Validate percentages sum to 100
+            const totalPercentage = customSplits.reduce((sum, split) => sum + parseFloat(split.percentage), 0);
+            if (Math.abs(totalPercentage - 100) > 0.01) {
+                await transaction.rollback();
+                return errorResponse(res, 400, 'Percentages must sum to 100%');
+            }
+            
+            splits = customSplits.map(split => ({
+                expenseId: expense.id,
+                userId: split.userId,
+                amount: parseFloat((amount * split.percentage / 100).toFixed(2)),
+                percentage: parseFloat(split.percentage)
+            }));
+        }
+
+        // Create expense splits
+        await ExpenseSplit.bulkCreate(splits, { transaction });
+
+        // Update group total expenses
+        await group.update({
+            totalExpenses: parseFloat((group.totalExpenses + parseFloat(amount)).toFixed(2))
+        }, { transaction });
+
+        // Update member balances
+        await updateGroupBalances(groupId, { Group, GroupMember, User, Expense, ExpenseSplit }, transaction);
+
+        await transaction.commit();
+
+        // Fetch complete expense data
+        const completeExpense = await Expense.findByPk(expense.id, {
+            include: [
+                {
+                    association: 'payer',
+                    attributes: ['id', 'name', 'email', 'avatar']
+                },
+                {
+                    association: 'group',
+                    attributes: ['id', 'name', 'currency']
+                },
+                {
+                    association: 'splitMembers',
+                    attributes: ['id', 'name', 'email', 'avatar'],
+                    through: { attributes: ['amount', 'percentage'] }
+                }
+            ]
+        });
+
+        successResponse(res, { expense: completeExpense }, 'Expense created successfully');
+
+    } catch (error) {
+        await transaction.rollback();
+        console.error('Create expense error:', error);
+        errorResponse(res, 500, 'Server error while creating expense');
+    }
+});
+
+// @route   GET /api/expenses
+// @desc    Get user's expenses with filtering
+// @access  Private
+router.get('/', auth, validationRules.validatePagination, async (req, res) => {
+    try {
+        const { 
+            page = 1, 
+            limit = 20, 
+            groupId, 
+            category, 
+            startDate, 
+            endDate,
+            paidBy,
+            search
+        } = req.query;
+        
+        const offset = (page - 1) * limit;
+
+        // Build where clause
+        const whereClause = {};
+        
+        if (groupId) {
+            whereClause.groupId = groupId;
+        }
+        
+        if (category) {
+            whereClause.category = category;
+        }
+        
+        if (startDate && endDate) {
+            whereClause.date = {
+                [Op.between]: [new Date(startDate), new Date(endDate)]
+            };
+        }
+        
+        if (paidBy) {
+            whereClause.paidBy = paidBy;
+        }
+        
+        if (search) {
+            whereClause.description = {
+                [Op.like]: `%${search}%`
+            };
+        }
+
+        // Get expenses where user is either payer or split member
+        const { count, rows: expenses } = await Expense.findAndCountAll({
+            where: {
+                ...whereClause,
+                [Op.or]: [
+                    { paidBy: req.user.id },
+                    { '$splitMembers.id$': req.user.id }
+                ]
+            },
+            include: [
+                {
+                    association: 'payer',
+                    attributes: ['id', 'name', 'email', 'avatar']
+                },
+                {
+                    association: 'group',
+                    attributes: ['id', 'name', 'currency'],
+                    include: [{
+                        association: 'members',
+                        where: { id: req.user.id },
+                        attributes: [],
+                        required: true
+                    }]
+                },
+                {
+                    association: 'splitMembers',
+                    attributes: ['id', 'name', 'email', 'avatar'],
+                    through: { attributes: ['amount', 'percentage'] }
+                }
+            ],
+            order: [['createdAt', 'DESC']],
+            limit: parseInt(limit),
+            offset: parseInt(offset),
+            distinct: true
+        });
+
+        // Add user's split amount to each expense
+        const expensesWithUserSplit = expenses.map(expense => {
+            const userSplit = expense.splitMembers.find(member => member.id === req.user.id);
+            return {
+                ...expense.toJSON(),
+                userSplitAmount: userSplit ? userSplit.ExpenseSplit.amount : 0,
+                userOwes: expense.paidBy !== req.user.id && userSplit ? userSplit.ExpenseSplit.amount : 0
+            };
+        });
+
+        successResponse(res, {
+            expenses: expensesWithUserSplit,
+            totalPages: Math.ceil(count / limit),
+            currentPage: parseInt(page),
+            total: count
+        });
+
+    } catch (error) {
+        console.error('Get expenses error:', error);
+        errorResponse(res, 500, 'Server error while fetching expenses');
+    }
+});
+
+// @route   GET /api/expenses/:id
+// @desc    Get expense details
+// @access  Private
+router.get('/:id', auth, validationRules.validateId, async (req, res) => {
+    try {
+        const expense = await Expense.findByPk(req.params.id, {
+            include: [
+                {
+                    association: 'payer',
+                    attributes: ['id', 'name', 'email', 'avatar']
+                },
+                {
+                    association: 'group',
+                    attributes: ['id', 'name', 'currency'],
+                    include: [{
+                        association: 'members',
+                        where: { id: req.user.id },
+                        attributes: [],
+                        required: true
+                    }]
+                },
+                {
+                    association: 'splitMembers',
+                    attributes: ['id', 'name', 'email', 'avatar'],
+                    through: { attributes: ['amount', 'percentage', 'isSettled'] }
+                }
+            ]
+        });
+
+        if (!expense) {
+            return errorResponse(res, 404, 'Expense not found or access denied');
+        }
+
+        // Check if user is involved in this expense
+        const isInvolved = expense.paidBy === req.user.id || 
+                          expense.splitMembers.some(member => member.id === req.user.id);
+        
+        if (!isInvolved) {
+            return errorResponse(res, 403, 'Access denied');
+        }
+
+        // Add user-specific information
+        const userSplit = expense.splitMembers.find(member => member.id === req.user.id);
+        const expenseWithUserInfo = {
+            ...expense.toJSON(),
+            userSplitAmount: userSplit ? userSplit.ExpenseSplit.amount : 0,
+            userOwes: expense.paidBy !== req.user.id && userSplit ? userSplit.ExpenseSplit.amount : 0,
+            isUserPayer: expense.paidBy === req.user.id
+        };
+
+        successResponse(res, { expense: expenseWithUserInfo });
+
+    } catch (error) {
+        console.error('Get expense error:', error);
+        errorResponse(res, 500, 'Server error while fetching expense');
+    }
+});
+
+// @route   PUT /api/expenses/:id
+// @desc    Update expense
+// @access  Private
+router.put('/:id', auth, [
+    ...validationRules.validateId,
+    ...validationRules.updateExpense
+], async (req, res) => {
+    const transaction = await sequelize.transaction();
+    
+    try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+            return errorResponse(res, 400, 'Validation failed', errors.array());
+        }
+
+        const expense = await Expense.findByPk(req.params.id, {
+            include: [
+                {
+                    association: 'group',
+                    include: [{
+                        association: 'members',
+                        where: { id: req.user.id },
+                        through: { attributes: ['role'] },
+                        required: true
+                    }]
+                }
+            ]
+        });
+
+        if (!expense) {
+            return errorResponse(res, 404, 'Expense not found or access denied');
+        }
+
+        // Check permissions: only payer or group admin can edit
+        const userMember = expense.group.members[0];
+        const canEdit = expense.paidBy === req.user.id || 
+                       userMember.GroupMember.role === 'admin' ||
+                       expense.group.createdBy === req.user.id;
+
+        if (!canEdit) {
+            return errorResponse(res, 403, 'Only the payer or group admin can edit this expense');
+        }
+
+        const { 
+            description, 
+            amount, 
+            splitBetween, 
+            category, 
+            date, 
+            notes, 
+            receipt,
+            customSplits = []
+        } = req.body;
+
+        const oldAmount = expense.amount;
+
+        // Update expense
+        await expense.update({
+            ...(description && { description }),
+            ...(amount && { amount: parseFloat(amount) }),
+            ...(category && { category }),
+            ...(date && { date }),
+            ...(notes !== undefined && { notes }),
+            ...(receipt !== undefined && { receipt })
+        }, { transaction });
+
+        // If split members or amounts changed, update splits
+        if (splitBetween || customSplits.length > 0) {
+            // Delete existing splits
+            await ExpenseSplit.destroy({
+                where: { expenseId: expense.id },
+                transaction
+            });
+
+            // Create new splits
+            const newAmount = amount || expense.amount;
+            let splits = [];
+
+            if (splitBetween) {
+                // Equal split
+                const splitAmount = parseFloat((newAmount / splitBetween.length).toFixed(2));
+                let totalAssigned = 0;
+                
+                splits = splitBetween.map((userId, index) => {
+                    const isLast = index === splitBetween.length - 1;
+                    const assignedAmount = isLast ? 
+                        parseFloat((newAmount - totalAssigned).toFixed(2)) : 
+                        splitAmount;
+                    
+                    totalAssigned += assignedAmount;
+                    
+                    return {
+                        expenseId: expense.id,
+                        userId,
+                        amount: assignedAmount
+                    };
+                });
+            } else if (customSplits.length > 0) {
+                splits = customSplits.map(split => ({
+                    expenseId: expense.id,
+                    userId: split.userId,
+                    amount: parseFloat(split.amount),
+                    ...(split.percentage && { percentage: parseFloat(split.percentage) })
+                }));
+            }
+
+            if (splits.length > 0) {
+                await ExpenseSplit.bulkCreate(splits, { transaction });
+            }
+        }
+
+        // Update group total if amount changed
+        if (amount && amount !== oldAmount) {
+            const amountDifference = parseFloat(amount) - oldAmount;
+            await expense.group.update({
+                totalExpenses: parseFloat((expense.group.totalExpenses + amountDifference).toFixed(2))
+            }, { transaction });
+        }
+
+        // Update member balances
+        await updateGroupBalances(expense.groupId, { Group, GroupMember, User, Expense, ExpenseSplit }, transaction);
+
+        await transaction.commit();
+
+        // Fetch updated expense
+        const updatedExpense = await Expense.findByPk(expense.id, {
+            include: [
+                {
+                    association: 'payer',
+                    attributes: ['id', 'name', 'email', 'avatar']
+                },
+                {
+                    association: 'group',
+                    attributes: ['id', 'name', 'currency']
+                },
+                {
+                    association: 'splitMembers',
+                    attributes: ['id', 'name', 'email', 'avatar'],
+                    through: { attributes: ['amount', 'percentage'] }
+                }
+            ]
+        });
+
+        successResponse(res, { expense: updatedExpense }, 'Expense updated successfully');
+
+    } catch (error) {
+        await transaction.rollback();
+        console.error('Update expense error:', error);
+        errorResponse(res, 500, 'Server error while updating expense');
+    }
+});
+
+// @route   DELETE /api/expenses/:id
+// @desc    Delete expense
+// @access  Private
+router.delete('/:id', auth, validationRules.validateId, async (req, res) => {
+    const transaction = await sequelize.transaction();
+    
+    try {
+        const expense = await Expense.findByPk(req.params.id, {
+            include: [
+                {
+                    association: 'group',
+                    include: [{
+                        association: 'members',
+                        where: { id: req.user.id },
+                        through: { attributes: ['role'] },
+                        required: true
+                    }]
+                }
+            ]
+        });
+
+        if (!expense) {
+            return errorResponse(res, 404, 'Expense not found or access denied');
+        }
+
+        // Check permissions: only payer or group admin can delete
+        const userMember = expense.group.members[0];
+        const canDelete = expense.paidBy === req.user.id || 
+                         userMember.GroupMember.role === 'admin' ||
+                         expense.group.createdBy === req.user.id;
+
+        if (!canDelete) {
+            return errorResponse(res, 403, 'Only the payer or group admin can delete this expense');
+        }
+
+        // Delete expense splits first
+        await ExpenseSplit.destroy({
+            where: { expenseId: expense.id },
+            transaction
+        });
+
+        // Update group total expenses
+        await expense.group.update({
+            totalExpenses: parseFloat((expense.group.totalExpenses - expense.amount).toFixed(2))
+        }, { transaction });
+
+        // Delete expense
+        await expense.destroy({ transaction });
+
+        // Update member balances
+        await updateGroupBalances(expense.groupId, { Group, GroupMember, User, Expense, ExpenseSplit }, transaction);
+
+        await transaction.commit();
+
+        successResponse(res, {}, 'Expense deleted successfully');
+
+    } catch (error) {
+        await transaction.rollback();
+        console.error('Delete expense error:', error);
+        errorResponse(res, 500, 'Server error while deleting expense');
+    }
+});
+
+// @route   GET /api/expenses/group/:groupId
+// @desc    Get all expenses for a specific group
+// @access  Private
+router.get('/group/:groupId', auth, [
+    ...validationRules.validateGroupId,
+    ...validationRules.validatePagination
+], async (req, res) => {
+    try {
+        const { groupId } = req.params;
+        const { page = 1, limit = 20, category, startDate, endDate } = req.query;
+        const offset = (page - 1) * limit;
+
+        // Verify user is a member of the group
+        const groupMember = await GroupMember.findOne({
+            where: { userId: req.user.id, groupId }
+        });
+
+        if (!groupMember) {
+            return errorResponse(res, 403, 'Access denied');
+        }
+
+        // Build where clause
+        const whereClause = { groupId };
+        
+        if (category) {
+            whereClause.category = category;
+        }
+        
+        if (startDate && endDate) {
+            whereClause.date = {
+                [Op.between]: [new Date(startDate), new Date(endDate)]
+            };
+        }
+
+        const { count, rows: expenses } = await Expense.findAndCountAll({
+            where: whereClause,
+            include: [
+                {
+                    association: 'payer',
+                    attributes: ['id', 'name', 'email', 'avatar']
+                },
+                {
+                    association: 'splitMembers',
+                    attributes: ['id', 'name', 'email', 'avatar'],
+                    through: { attributes: ['amount', 'percentage'] }
+                }
+            ],
+            order: [['createdAt', 'DESC']],
+            limit: parseInt(limit),
+            offset: parseInt(offset)
+        });
+
+        // Add user-specific information to each expense
+        const expensesWithUserInfo = expenses.map(expense => {
+            const userSplit = expense.splitMembers.find(member => member.id === req.user.id);
+            return {
+                ...expense.toJSON(),
+                userSplitAmount: userSplit ? userSplit.ExpenseSplit.amount : 0,
+                userOwes: expense.paidBy !== req.user.id && userSplit ? userSplit.ExpenseSplit.amount : 0,
+                isUserPayer: expense.paidBy === req.user.id
+            };
+        });
+
+        // Get expense summary
+        const summary = await getExpenseSummary(groupId, req.user.id);
+
+        successResponse(res, {
+            expenses: expensesWithUserInfo,
+            summary,
+            totalPages: Math.ceil(count / limit),
+            currentPage: parseInt(page),
+            total: count
+        });
+
+    } catch (error) {
+        console.error('Get group expenses error:', error);
+        errorResponse(res, 500, 'Server error while fetching group expenses');
+    }
+});
+
+// @route   GET /api/expenses/categories/summary
+// @desc    Get expense summary by category
+// @access  Private
+router.get('/categories/summary', auth, async (req, res) => {
+    try {
+        const { groupId, period = 'month' } = req.query;
+        
+        // Build date filter
+        let dateFilter = {};
+        if (period) {
+            const now = new Date();
+            const startDate = new Date();
+            
+            switch (period) {
+                case 'week':
+                    startDate.setDate(now.getDate() - 7);
+                    break;
+                case 'month':
+                    startDate.setMonth(now.getMonth() - 1);
+                    break;
+                case 'quarter':
+                    startDate.setMonth(now.getMonth() - 3);
+                    break;
+                case 'year':
+                    startDate.setFullYear(now.getFullYear() - 1);
+                    break;
+            }
+            
+            dateFilter = {
+                createdAt: { [Op.gte]: startDate }
+            };
+        }
+
+        // Build where clause
+        const whereClause = {
+            ...dateFilter,
+            [Op.or]: [
+                { paidBy: req.user.id },
+                { '$splitMembers.id$': req.user.id }
+            ]
+        };
+
+        if (groupId) {
+            whereClause.groupId = groupId;
+            
+            // Verify user is a member
+            const groupMember = await GroupMember.findOne({
+                where: { userId: req.user.id, groupId }
+            });
+            
+            if (!groupMember) {
+                return errorResponse(res, 403, 'Access denied');
+            }
+        }
+
+        const categorySummary = await Expense.findAll({
+            attributes: [
+                'category',
+                [sequelize.fn('SUM', sequelize.col('Expense.amount')), 'totalAmount'],
+                [sequelize.fn('COUNT', sequelize.col('Expense.id')), 'expenseCount']
+            ],
+            where: whereClause,
+            include: [{
+                association: 'splitMembers',
+                where: groupId ? {} : { id: req.user.id },
+                attributes: [],
+                required: !groupId
+            }],
+            group: ['category'],
+            raw: true
+        });
+
+        const formattedSummary = categorySummary.map(item => ({
+            category: item.category,
+            totalAmount: parseFloat(item.totalAmount || 0),
+            expenseCount: parseInt(item.expenseCount || 0)
+        }));
+
+        successResponse(res, { categorySummary: formattedSummary });
+
+    } catch (error) {
+        console.error('Get category summary error:', error);
+        errorResponse(res, 500, 'Server error while fetching category summary');
+    }
+});
+
+// Helper function to get expense summary for a group
+async function getExpenseSummary(groupId, userId) {
+    const totalExpenses = await Expense.sum('amount', {
+        where: { groupId }
+    }) || 0;
+
+    const userPaidTotal = await Expense.sum('amount', {
+        where: { groupId, paidBy: userId }
+    }) || 0;
+
+    const userOwesTotal = await ExpenseSplit.sum('amount', {
+        where: { userId },
+        include: [{
+            association: 'expense',
+            where: { groupId },
+            attributes: []
+        }]
+    }) || 0;
+
+    const expenseCount = await Expense.count({
+        where: { groupId }
+    });
+
+    return {
+        totalExpenses: parseFloat(totalExpenses.toFixed(2)),
+        userPaidTotal: parseFloat(userPaidTotal.toFixed(2)),
+        userOwesTotal: parseFloat(userOwesTotal.toFixed(2)),
+        userBalance: parseFloat((userPaidTotal - userOwesTotal).toFixed(2)),
+        expenseCount
+    };
+}
+
+module.exports = router;

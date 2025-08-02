@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SplitEasy - Expense Sharing Made Simple</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <!-- Authentication Page -->
+    <div id="authPage" class="page">
+        <div class="auth-container">
+            <div class="auth-card fade-in">
+                <div class="auth-header">
+                    <h1>SplitEasy</h1>
+                    <p>Share expenses with friends</p>
+                </div>
+                
+                <!-- Sign In Form -->
+                <div id="signInForm">
+                    <h2>Welcome</h2>
+                    <form class="auth-form">
+                        <div class="form-group">
+                            <label>Email</label>
+                            <input type="email" placeholder="Enter your email">
+                        </div>
+                        <div class="form-group">
+                            <label>Password</label>
+                            <input type="password" placeholder="Enter your password">
+                        </div>
+                        <button type="button" class="btn btn-primary" onclick="showDashboard()">Sign In</button>
+                    </form>
+                    <p class="auth-switch">
+                        Don't have an account? 
+                        <button onclick="showSignUp()" class="link-btn">Sign Up</button>
+                    </p>
+                </div>
+                
+                <!-- Sign Up Form -->
+                <div id="signUpForm" class="hidden">
+                    <h2>Create Account</h2>
+                    <form class="auth-form">
+                        <div class="form-group">
+                            <label>Full Name</label>
+                            <input type="text" placeholder="Enter your full name">
+                        </div>
+                        <div class="form-group">
+                            <label>Email</label>
+                            <input type="email" placeholder="Enter your email">
+                        </div>
+                        <div class="form-group">
+                            <label>Password</label>
+                            <input type="password" placeholder="Create a password">
+                        </div>
+                        <button type="button" class="btn btn-success" onclick="showDashboard()">Create Account</button>
+                    </form>
+                    <p class="auth-switch">
+                        Already have an account? 
+                        <button onclick="showSignIn()" class="link-btn">Sign In</button>
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Dashboard Page -->
+    <div id="dashboardPage" class="page hidden">
+        <!-- Header -->
+        <header class="header">
+            <div class="container">
+                <h1>SplitEasy</h1>
+                <div class="header-actions">
+                    <span>Welcome, John!</span>
+                    <button onclick="showAuth()" class="link-btn">Sign Out</button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="dashboard-grid">
+                <!-- Create Group Card -->
+                <div class="card slide-up">
+                    <div class="card-center">
+                        <div class="icon-circle icon-blue">
+                            <svg width="32" height="32" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+                            </svg>
+                        </div>
+                        <h3>Create Group</h3>
+                        <p>Start a new group to share expenses with friends</p>
+                        <button onclick="showCreateGroup()" class="btn btn-primary">Create Group</button>
+                    </div>
+                </div>
+
+                <!-- My Groups -->
+                <div class="card slide-up">
+                    <h3>My Groups</h3>
+                    <div class="groups-list">
+                        <div class="group-item" onclick="showGroupDetails('Weekend Trip')">
+                            <div class="group-info">
+                                <h4>Weekend Trip</h4>
+                                <p>4 members</p>
+                            </div>
+                            <span class="amount positive">$45.50</span>
+                        </div>
+                        <div class="group-item" onclick="showGroupDetails('Roommates')">
+                            <div class="group-info">
+                                <h4>Roommates</h4>
+                                <p>3 members</p>
+                            </div>
+                            <span class="amount negative">-$23.75</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Recent Activity -->
+                <div class="card slide-up">
+                    <h3>Recent Activity</h3>
+                    <div class="activity-list">
+                        <div class="activity-item">
+                            <div class="activity-dot green"></div>
+                            <div class="activity-content">
+                                <p>Sarah paid $25.00</p>
+                                <span>2 hours ago</span>
+                            </div>
+                        </div>
+                        <div class="activity-item">
+                            <div class="activity-dot blue"></div>
+                            <div class="activity-content">
+                                <p>New expense: Dinner</p>
+                                <span>5 hours ago</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Create Group Page -->
+    <div id="createGroupPage" class="page hidden">
+        <header class="header">
+            <div class="container">
+                <div class="header-back">
+                    <button onclick="showDashboard()" class="back-btn">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                        </svg>
+                    </button>
+                    <h1>Create New Group</h1>
+                </div>
+            </div>
+        </header>
+
+        <main class="form-main">
+            <div class="form-card fade-in">
+                <form class="form">
+                    <div class="form-group">
+                        <label>Group Name</label>
+                        <input type="text" placeholder="Enter group name">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label>Description (Optional)</label>
+                        <textarea rows="3" placeholder="What's this group for?"></textarea>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Add Members</label>
+                        <div class="members-input">
+                            <input type="email" placeholder="Enter email address">
+                            <button type="button" onclick="addMember()" class="add-member-btn">+ Add another member</button>
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="button" onclick="showDashboard()" class="btn btn-secondary">Cancel</button>
+                        <button type="button" onclick="createGroup()" class="btn btn-primary">Create Group</button>
+                    </div>
+                </form>
+            </div>
+        </main>
+    </div>
+
+    <!-- Group Details Page -->
+    <div id="groupDetailsPage" class="page hidden">
+        <header class="header">
+            <div class="container">
+                <div class="header-back">
+                    <button onclick="showDashboard()" class="back-btn">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                        </svg>
+                    </button>
+                    <div>
+                        <h1 id="groupTitle">Weekend Trip</h1>
+                        <p>4 members</p>
+                    </div>
+                </div>
+                <button onclick="showAddExpense()" class="btn btn-success">Add Expense</button>
+            </div>
+        </header>
+
+        <main class="group-main">
+            <div class="group-layout">
+                <!-- Balance Summary -->
+                <div class="sidebar">
+                    <div class="card balance-card">
+                        <h3>Your Balance</h3>
+                        <div class="balance-display">
+                            <div class="balance-amount positive">$45.50</div>
+                            <p>You are owed</p>
+                        </div>
+                    </div>
+
+                    <div class="card members-card">
+                        <h3>Group Members</h3>
+                        <div class="members-list">
+                            <div class="member-item">
+                                <span>John (You)</span>
+                                <span class="amount positive">+$45.50</span>
+                            </div>
+                            <div class="member-item">
+                                <span>Sarah</span>
+                                <span class="amount negative">-$15.25</span>
+                            </div>
+                            <div class="member-item">
+                                <span>Mike</span>
+                                <span class="amount negative">-$20.00</span>
+                            </div>
+                            <div class="member-item">
+                                <span>Lisa</span>
+                                <span class="amount negative">-$10.25</span>
+                            </div>
+                        </div>
+                        <button onclick="showPayments()" class="btn btn-primary btn-full">Settle Up</button>
+                    </div>
+                </div>
+
+                <!-- Expenses List -->
+                <div class="expenses-section">
+                    <div class="card">
+                        <h3>Recent Expenses</h3>
+                        <div class="expenses-list">
+                            <div class="expense-item blue-border">
+                                <div class="expense-content">
+                                    <div class="expense-info">
+                                        <h4>Hotel Booking</h4>
+                                        <p>Paid by John • Split equally</p>
+                                        <span>2 days ago</span>
+                                    </div>
+                                    <div class="expense-amount">$200.00</div>
+                                </div>
+                            </div>
+                            
+                            <div class="expense-item green-border">
+                                <div class="expense-content">
+                                    <div class="expense-info">
+                                        <h4>Dinner</h4>
+                                        <p>Paid by Sarah • Split equally</p>
+                                        <span>3 days ago</span>
+                                    </div>
+                                    <div class="expense-amount">$82.00</div>
+                                </div>
+                            </div>
+                            
+                            <div class="expense-item purple-border">
+                                <div class="expense-content">
+                                    <div class="expense-info">
+                                        <h4>Gas</h4>
+                                        <p>Paid by Mike • Split equally</p>
+                                        <span>4 days ago</span>
+                                    </div>
+                                    <div class="expense-amount">$45.00</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Add Expense Page -->
+    <div id="addExpensePage" class="page hidden">
+        <header class="header">
+            <div class="container">
+                <div class="header-back">
+                    <button onclick="showGroupDetails('Weekend Trip')" class="back-btn">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                        </svg>
+                    </button>
+                    <h1>Add Expense</h1>
+                </div>
+            </div>
+        </header>
+
+        <main class="form-main">
+            <div class="form-card fade-in">
+                <form class="form">
+                    <div class="form-group">
+                        <label>Description</label>
+                        <input type="text" placeholder="What was this expense for?">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label>Amount</label>
+                        <div class="amount-input">
+                            <span class="currency">$</span>
+                            <input type="number" step="0.01" placeholder="0.00">
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Paid by</label>
+                        <select>
+                            <option>John (You)</option>
+                            <option>Sarah</option>
+                            <option>Mike</option>
+                            <option>Lisa</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Split between</label>
+                        <div class="checkbox-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" checked>
+                                <span>John (You)</span>
+                            </label>
+                            <label class="checkbox-label">
+                                <input type="checkbox" checked>
+                                <span>Sarah</span>
+                            </label>
+                            <label class="checkbox-label">
+                                <input type="checkbox" checked>
+                                <span>Mike</span>
+                            </label>
+                            <label class="checkbox-label">
+                                <input type="checkbox" checked>
+                                <span>Lisa</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="button" onclick="showGroupDetails('Weekend Trip')" class="btn btn-secondary">Cancel</button>
+                        <button type="button" onclick="addExpense()" class="btn btn-success">Add Expense</button>
+                    </div>
+                </form>
+            </div>
+        </main>
+    </div>
+
+    <!-- Payments Page -->
+    <div id="paymentsPage" class="page hidden">
+        <header class="header">
+            <div class="container">
+                <div class="header-back">
+                    <button onclick="showGroupDetails('Weekend Trip')" class="back-btn">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                        </svg>
+                    </button>
+                    <h1>Settle Up</h1>
+                </div>
+            </div>
+        </header>
+
+        <main class="form-main">
+            <div class="payments-card fade-in">
+                <h2>Suggested Payments</h2>
+                
+                <div class="payments-list">
+                    <div class="payment-item green-bg">
+                        <div class="payment-info">
+                            <div class="payment-avatar green">S</div>
+                            <div class="payment-details">
+                                <p><strong>Sarah owes you</strong></p>
+                                <span>For Hotel Booking, Dinner</span>
+                            </div>
+                        </div>
+                        <div class="payment-action">
+                            <div class="payment-amount">$15.25</div>
+                            <button onclick="recordPayment('Sarah', 15.25)" class="btn btn-small btn-success">Record Payment</button>
+                        </div>
+                    </div>
+                    
+                    <div class="payment-item blue-bg">
+                        <div class="payment-info">
+                            <div class="payment-avatar blue">M</div>
+                            <div class="payment-details">
+                                <p><strong>Mike owes you</strong></p>
+                                <span>For Hotel Booking, Dinner</span>
+                            </div>
+                        </div>
+                        <div class="payment-action">
+                            <div class="payment-amount">$20.00</div>
+                            <button onclick="recordPayment('Mike', 20.00)" class="btn btn-small btn-primary">Record Payment</button>
+                        </div>
+                    </div>
+                    
+                    <div class="payment-item purple-bg">
+                        <div class="payment-info">
+                            <div class="payment-avatar purple">L</div>
+                            <div class="payment-details">
+                                <p><strong>Lisa owes you</strong></p>
+                                <span>For Hotel Booking, Dinner</span>
+                            </div>
+                        </div>
+                        <div class="payment-action">
+                            <div class="payment-amount">$10.25</div>
+                            <button onclick="recordPayment('Lisa', 10.25)" class="btn btn-small btn-purple">Record Payment</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="payment-methods">
+                    <h3>Payment Methods</h3>
+                    <div class="methods-grid">
+                        <div class="method-card">
+                            <div class="method-icon">💳</div>
+                            <p><strong>Venmo</strong></p>
+                            <span>Quick transfer</span>
+                        </div>
+                        <div class="method-card">
+                            <div class="method-icon">💰</div>
+                            <p><strong>PayPal</strong></p>
+                            <span>Secure payment</span>
+                        </div>
+                        <div class="method-card">
+                            <div class="method-icon">💵</div>
+                            <p><strong>Cash</strong></p>
+                            <span>In person</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="script.js"></script>
+<script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'9674878c12ebd8a9',t:'MTc1Mzg3NTA4NC4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
